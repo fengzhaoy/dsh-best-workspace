@@ -156,6 +156,29 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			}
 			await access.workspaces?.archiveSession?.(sessionId);
 		}
+		/**
+		 * 宿主置顶/取消置顶（对齐原生 PinSessionRowButton）。
+		 * uiWorkspace.pinSession 同时回写宿主 pinnedSessionIds 与置顶排序，
+		 * 插件从宿主 workspaces 快照读同一份集合，不维护本地副本。
+		 */
+		async function pinHostSession(ctx, sessionId) {
+			const access = hostAccess(ctx);
+			const uiWorkspace = probeService(access, "uiWorkspace");
+			if (typeof uiWorkspace?.pinSession === "function") {
+				await uiWorkspace.pinSession(sessionId);
+				return;
+			}
+			await access.workspaces?.pinSession?.(sessionId);
+		}
+		async function unpinHostSession(ctx, sessionId) {
+			const access = hostAccess(ctx);
+			const uiWorkspace = probeService(access, "uiWorkspace");
+			if (typeof uiWorkspace?.unpinSession === "function") {
+				await uiWorkspace.unpinSession(sessionId);
+				return;
+			}
+			await access.workspaces?.unpinSession?.(sessionId);
+		}
 		function mergePendingInteractions(legacy, status) {
 			const next = new Map(legacy);
 			for (const [id, row] of status) if (row?.pendingInteraction !== void 0) next.set(id, row.pendingInteraction);
@@ -335,6 +358,18 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 		const IconProjectAddOutlineMedium = hostIcon("IconProjectAddOutlineMedium", "IconProjectAddOutline16");
 		const IconSettingsOutlineMedium = hostIcon("IconSettingsOutlineMedium", "IconSettingsOutline16");
 		const IconTrashOutlineMedium = hostIcon("IconTrashOutlineMedium", "IconTrashOutline16");
+		/* 菜单图标与原生 contextMenu 一致：Regular 字形，随菜单行默认 14px 渲染。 */
+		const IconArchiveOutlineRegular = hostIcon("IconArchiveOutlineRegular", "IconArchiveOutline20");
+		const IconBranchOutlineRegular = hostIcon("IconBranchOutlineRegular", "IconBranchOutline16");
+		const IconCopyOutlineRegular = hostIcon("IconCopyOutlineRegular", "IconCopyOutline16");
+		const IconEditOutlineRegular = hostIcon("IconEditOutlineRegular", "IconEditOutline16");
+		const IconFolderCloseRegular = hostIcon("IconFolderCloseRegular", "IconFolderClose16");
+		const IconFolderOpenOutlineRegular = hostIcon("IconFolderOpenOutlineRegular", "IconFolderOpenOutline16");
+		const IconMailReadOutlineRegular = hostIcon("IconMailReadOutlineRegular", "IconMailReadOutline16");
+		const IconMailUnreadOutlineRegular = hostIcon("IconMailUnreadOutlineRegular", "IconMailUnreadOutline16");
+		const IconPinFillRegular = hostIcon("IconPinFillRegular", "IconPinFill16");
+		const IconPinOutlineRegular = hostIcon("IconPinOutlineRegular", "IconPinOutline16");
+		const IconTrashOutlineRegular = hostIcon("IconTrashOutlineRegular", "IconTrashOutline16");
 		/** DSH 会话头不能写 origin=im，频道会话只靠 id 前缀。 */
 		function isChannelSession(id) {
 			return id.startsWith("im:");
@@ -607,56 +642,59 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				strokeWidth: 1.5
 			});
 		}
-		function sessionMenuItems(t, options) {
-			const items = [
-				{
-					id: "rename",
-					label: t("sessions.rename"),
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEditOutlineMedium, { size: 16 })
+		/** 会话行悬停轨里的置顶按钮（对齐原生 PinSessionRowButton）。 */
+		function SessionPinAction({ pinned, label, disabled, onToggle }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: `dcu-wb-more${pinned ? " dcu-wb-pinned-action" : ""}`,
+				disabled: disabled === true || void 0,
+				"aria-pressed": pinned === true,
+				"aria-label": label,
+				title: label,
+				onClick: (event) => {
+					event.stopPropagation();
+					onToggle();
 				},
-				{
-					id: "unread",
-					label: t(options.unread ? "sessions.markRead" : "sessions.markUnread"),
-					icon: options.unread ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EyeOff, {
-						"aria-hidden": "true",
-						size: 16,
-						strokeWidth: 1.5
-					}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Eye, {
-						"aria-hidden": "true",
-						size: 16,
-						strokeWidth: 1.5
-					})
-				},
-				{
-					id: "archive",
-					label: t("sessions.archive"),
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconArchiveOutlineMedium, { size: 16 })
-				},
-				{
-					type: "separator",
-					id: "main-separator"
-				},
-				{
-					id: "fork",
-					label: t("sessions.fork"),
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconBranchOutlineMedium, { size: 16 })
-				}
-			];
-			if (options.includePath === true) items.push({
-				id: "openPath",
-				label: t("sessions.openPath"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderOpenOutlineMedium, { size: 16 }),
-				disabled: options.path === void 0
+				children: pinned === true
+					? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinFillRegular, {})
+					: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinOutlineRegular, {})
 			});
+		}
+		/**
+		 * 会话「更多」菜单：顺序与图标对齐原生 context-menu
+		 * （置顶 → 重命名 → 标为未读 → 分叉 → 复制 → 打开 → 删除 → 归档在末尾）。
+		 */
+		function sessionMenuItems(t, options) {
+			const items = [{
+				id: "pin",
+				label: t(options.pinned === true ? "sessions.unpin" : "sessions.pin"),
+				icon: options.pinned === true
+					? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinFillRegular, {})
+					: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinOutlineRegular, {})
+			}, {
+				id: "rename",
+				label: t("sessions.rename"),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEditOutlineRegular, {})
+			}, {
+				id: "unread",
+				label: t(options.unread ? "sessions.markRead" : "sessions.markUnread"),
+				icon: options.unread
+					? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconMailReadOutlineRegular, {})
+					: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconMailUnreadOutlineRegular, {})
+			}, {
+				id: "fork",
+				label: t("sessions.fork"),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconBranchOutlineRegular, {})
+			}];
 			if (options.moveTargets !== void 0) items.push({
 				id: "moveWorkspace",
 				label: t("sessions.moveWorkspace"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseMedium, { size: 16 }),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseRegular, {}),
 				disabled: options.moveTargets.length === 0,
 				submenu: options.moveTargets.map((target) => ({
 					id: target.id,
 					label: target.label,
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseMedium, { size: 16 })
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseRegular, {})
 				}))
 			});
 			items.push({
@@ -665,25 +703,40 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			}, {
 				id: "copyId",
 				label: t("sessions.copyId"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconLinkOutlineMedium, { size: 16 })
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconLinkOutlineMedium, {})
 			}, {
 				id: "copyTitle",
 				label: t("sessions.copyTitle"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineMedium, { size: 16 })
-			}, ...options.includePath === true ? [{
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineRegular, {})
+			});
+			if (options.includePath === true) items.push({
+				id: "openPath",
+				label: t("sessions.openPath"),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderOpenOutlineRegular, {}),
+				disabled: options.path === void 0
+			}, {
 				id: "copyPath",
 				label: t("sessions.copyPath"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineMedium, { size: 16 }),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineRegular, {}),
 				disabled: options.path === void 0
-			}] : []);
+			});
 			if (options.canDelete !== false) items.push({
 				type: "separator",
 				id: "delete-separator"
 			}, {
 				id: "delete",
 				label: t("sessions.delete"),
-				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconTrashOutlineMedium, { size: 16 }),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconTrashOutlineRegular, {}),
 				danger: true
+			});
+			/* 与原生一致：归档排在末尾、单独成组。 */
+			items.push({
+				type: "separator",
+				id: "archive-separator"
+			}, {
+				id: "archive",
+				label: t("sessions.archive"),
+				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconArchiveOutlineRegular, {})
 			});
 			return items;
 		}
@@ -776,7 +829,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				})
 			});
 		}
-		const SessionRow = (0, react.memo)(function SessionRow({ id, title, selected, menuOpen, unread, running, pendingInteraction, t, menuItems, onOpen, onMenuChange, onSelectAction, onArchive, onHover, onLeave, onContextMenu, menuPoint, subtitle, flat, draggable, dropActive, onDragStart, onDragEnd, onDragOver, onDrop, time }) {
+		const SessionRow = (0, react.memo)(function SessionRow({ id, title, selected, menuOpen, unread, running, pendingInteraction, t, menuItems, onOpen, onMenuChange, onSelectAction, onArchive, onHover, onLeave, onContextMenu, menuPoint, subtitle, flat, draggable, dropActive, onDragStart, onDragEnd, onDragOver, onDrop, time, pinned, onPin }) {
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				"data-dcu-session": id,
 				className: `dcu-wb-session${selected ? " dcu-wb-selected" : ""}${menuOpen ? " dcu-wb-menu-open" : ""}${dropActive === true ? " dcu-wb-drop" : ""}${flat === true ? " dcu-wb-session-flat" : ""}`,
@@ -808,16 +861,25 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionTime, { time }),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						className: "dcu-wb-quick-actions",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-							type: "button",
-							className: "dcu-wb-more",
-							"aria-label": t("sessions.archive"),
-							onClick: (event) => {
-								event.stopPropagation();
-								onArchive();
-							},
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(QuickArchiveIcon, {})
-						})
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: "dcu-wb-more",
+								"aria-label": t("sessions.archive"),
+								onClick: (event) => {
+									event.stopPropagation();
+									onArchive();
+								},
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(QuickArchiveIcon, {})
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionPinAction, {
+								pinned: pinned === true,
+								label: t(pinned === true ? "sessions.unpin" : "sessions.pin"),
+								onToggle: () => {
+									onPin?.();
+								}
+							})
+						]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						className: "dcu-wb-actions",
@@ -829,7 +891,6 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 							items: menuItems,
 							onSelect: onSelectAction,
 							portal: true,
-							dense: true,
 							getAnchorRect: menuPoint === void 0 ? void 0 : () => pointerMenuRect(menuPoint.x, menuPoint.y),
 							anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 								type: "button",
@@ -2156,12 +2217,17 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 .dcu-wb-folder{display:grid;place-items:center;flex:none;width:16px;height:20px;color:var(--dcu-sidebar-icon)}.dcu-wb-folder.dcu-wb-folder-current{color:var(--dsw-alias-state-business-primary)}.dcu-wb-brand{display:block;width:16px;height:16px}
 .dcu-wb-project-title,.dcu-wb-session-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px}
 .dcu-wb-project-title{flex:1;font-weight:400;color:var(--dcu-sidebar-primary)}
-.dcu-wb-session{position:relative;min-width:0;min-height:30px;gap:0;overflow:hidden;padding-left:30px;padding-right:28px}
+.dcu-wb-session{position:relative;min-width:0;min-height:30px;gap:0;overflow:hidden;padding-left:30px;padding-right:22px}
 .dcu-wb-session-title{flex:1;margin-left:0}.dcu-wb-session-title-text{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (prefers-reduced-motion:no-preference){.dcu-wb-session:hover .dcu-wb-session-title[data-overflow] .dcu-wb-session-title-text,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-session-title[data-overflow] .dcu-wb-session-title-text{display:inline-block;width:max-content;max-width:none;overflow:visible;text-overflow:clip;animation:dcu-wb-title-scroll var(--dcu-title-duration,2.4s) linear 320ms infinite alternate}}@keyframes dcu-wb-title-scroll{0%,18%{transform:translateX(0)}82%,100%{transform:translateX(calc(-1 * var(--dcu-title-shift,0px)))}}.dcu-wb-session-time{position:absolute;right:8px;top:50%;transform:translateY(-50%);color:var(--dcu-sidebar-tertiary);font-size:12px;line-height:18px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}.dcu-wb-session:has(.dcu-wb-session-time){padding-right:64px}.dcu-wb-session:has(.dcu-wb-unread) .dcu-wb-session-time{right:22px}.dcu-wb-session:has(.dcu-wb-unread):has(.dcu-wb-session-time){padding-right:78px}.dcu-wb-session-copy{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}.dcu-wb-session-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dcu-sidebar-tertiary);font-size:12px;line-height:16px}.dcu-wb-session-flat,.dcu-wb-session-top{padding-left:8px}.dcu-wb-session-flat:has(.dcu-wb-running),.dcu-wb-session-top:has(.dcu-wb-running){padding-left:30px}
 .dcu-wb-actions{display:none;align-items:center;gap:8px;flex:none}
+/* 会话行：「更多」直接排在悬停轨内，与归档、置顶共用 top:50% 基线。 */
+/* 悬停轨内是并列按钮而非列表项，统一用轨道的 2px 间距。 */
+.dcu-wb-session .dcu-wb-quick-actions{gap:2px}
 .dcu-wb-quick-actions{position:absolute;right:8px;top:50%;display:flex;align-items:center;gap:2px;opacity:0;pointer-events:none;transform:translateY(-50%);background:var(--dcu-sidebar-hover);border-radius:6px}
 .dcu-wb-project-head:hover .dcu-wb-actions,.dcu-wb-project-head.dcu-wb-menu-open .dcu-wb-actions,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-actions{display:flex}
-.dcu-wb-session:hover .dcu-wb-quick-actions,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-quick-actions{opacity:1;pointer-events:auto}.dcu-wb-session:hover .dcu-wb-pending,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-pending,.dcu-wb-session:hover .dcu-wb-unread,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-unread,.dcu-wb-session:hover .dcu-wb-session-time,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-session-time{visibility:hidden}.dcu-wb-session:has(.dcu-wb-pending) .dcu-wb-session-time{display:none}
+.dcu-wb-session:hover .dcu-wb-quick-actions,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-quick-actions{opacity:1;pointer-events:auto}
+.dcu-wb-more:disabled{opacity:.4;cursor:default}
+.dcu-wb-more.dcu-wb-pinned-action{color:var(--dsw-alias-state-business-primary)}.dcu-wb-session:hover .dcu-wb-pending,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-pending,.dcu-wb-session:hover .dcu-wb-unread,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-unread,.dcu-wb-session:hover .dcu-wb-session-time,.dcu-wb-session.dcu-wb-menu-open .dcu-wb-session-time{visibility:hidden}.dcu-wb-session:has(.dcu-wb-pending) .dcu-wb-session-time{display:none}
 .dcu-wb-more{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:4px;padding:0;background:transparent;color:var(--dcu-sidebar-tertiary);cursor:pointer}
 .dcu-wb-more:hover{color:var(--dcu-sidebar-primary)}
 .dcu-wb-context-anchor{opacity:0;pointer-events:none}
@@ -2245,13 +2311,15 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				addWorkspaceShortcutAria
 			}) });
 		}
-		function CodexWorkspaceTree({ wide, searchSignal = 0, useSessions, useSessionPendingInteraction, useSessionStatus, useWorkspaces, t, archiveSession, deleteSession, deleteWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, moveSession, openPath, openSession, renameSession, renameWorkspace, startSession, canDeleteSession, panelActive = false, requestAddWorkspace, addWorkspaceShortcutAria }) {
+		function CodexWorkspaceTree({ wide, searchSignal = 0, useSessions, useSessionPendingInteraction, useSessionStatus, useWorkspaces, t, archiveSession, pinSession, unpinSession, deleteSession, deleteWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, moveSession, openPath, openSession, renameSession, renameWorkspace, startSession, canDeleteSession, panelActive = false, requestAddWorkspace, addWorkspaceShortcutAria }) {
 			const sessions = useSessions((state) => state);
 			const now = useSharedNow();
 			const pendingInteractions = useHostPendingInteractions(useSessionPendingInteraction, useSessionStatus);
 			const sessionStatus = useHostSessionStatus(useSessionStatus);
 			const selectedId = visibleSelectedSessionId(sessions, panelActive);
 			const workspaces = useWorkspaces((state) => state);
+			/** 宿主维护的置顶会话集合（与原生行同一份数据）。 */
+			const pinnedSessionIds = (0, react.useMemo)(() => new Set(workspaces.pinnedSessionIds ?? []), [workspaces.pinnedSessionIds]);
 			const baselinesReady = workspaceBaselinesReady(workspaces, sessions);
 			const [expanded, setExpanded] = (0, react.useState)(() => readTreeExpansionState(storage$1(), WORKSPACE_EXPANSION_STORAGE_KEY));
 			const [sessionWindows, setSessionWindows] = (0, react.useState)({});
@@ -2758,67 +2826,59 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				setWorkspaceGroups((current) => assignWorkspaceToGroup(current, workspaceId, groupId));
 				if (pinnedWorkspaceIdsRef.current.includes(workspaceId)) setPinnedWorkspaceIds((ids) => ids.filter((id) => id !== workspaceId));
 			};
+			/** 项目「更多」菜单：条目与图标对齐原生 workspace context-menu。 */
 			const projectMenu = (workspace) => {
 				const workspaceId = String(workspace.workspaceId);
 				const moveTargets = workspaceGroupMoveTargets(workspaceGroups, workspaceId).map((target) => ({
 					id: workspaceGroupMoveActionId(target.groupId),
 					label: target.title ?? t("workspace.removeFromGroup"),
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseMedium, { size: 16 })
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseRegular, {})
 				}));
-				return [
-					{
-						id: "pin",
-						label: t(projectPinned(workspace.workspaceId) ? "workspace.unpin" : "workspace.pin"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PinIcon, {})
-					},
-					{
-						id: "rename",
-						label: t("workspace.rename"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEditOutlineMedium, { size: 16 })
-					},
-					{
-						type: "separator",
-						id: "project-main-separator"
-					},
-					{
-						id: "moveToGroup",
-						label: t("workspace.moveToGroup"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseMedium, { size: 16 }),
-						disabled: moveTargets.length === 0,
-						submenu: moveTargets
-					},
-					{
-						id: "copyPath",
-						label: t("workspace.copyPath"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineMedium, { size: 16 }),
-						disabled: workspace.path === void 0
-					},
-					{
-						id: "openPath",
-						label: t("workspace.openPath"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderOpenOutlineMedium, { size: 16 })
-					},
-					{
-						type: "separator",
-						id: "project-archive-separator"
-					},
-					{
-						id: "archiveWorkspace",
-						label: t("workspace.archive"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconArchiveOutlineMedium, { size: 16 }),
-						disabled: workspace.visibleIds.length === 0
-					},
-					{
-						type: "separator",
-						id: "project-delete-separator"
-					},
-					{
-						id: "delete",
-						label: t("workspace.delete"),
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconTrashOutlineMedium, { size: 16 }),
-						danger: true
-					}
-				];
+				return [{
+					id: "pin",
+					label: t(projectPinned(workspace.workspaceId) ? "workspace.unpin" : "workspace.pin"),
+					icon: projectPinned(workspace.workspaceId)
+						? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinFillRegular, {})
+						: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconPinOutlineRegular, {})
+				}, {
+					id: "rename",
+					label: t("workspace.rename"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEditOutlineRegular, {})
+				}, {
+					id: "moveToGroup",
+					label: t("workspace.moveToGroup"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderCloseRegular, {}),
+					disabled: moveTargets.length === 0,
+					submenu: moveTargets
+				}, {
+					type: "separator",
+					id: "project-copy-separator"
+				}, {
+					id: "copyPath",
+					label: t("workspace.copyPath"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconCopyOutlineRegular, {}),
+					disabled: workspace.path === void 0
+				}, {
+					id: "openPath",
+					label: t("workspace.openPath"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderOpenOutlineRegular, {})
+				}, {
+					type: "separator",
+					id: "project-archive-separator"
+				}, {
+					id: "archiveWorkspace",
+					label: t("workspace.archive"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconArchiveOutlineRegular, {}),
+					disabled: workspace.visibleIds.length === 0
+				}, {
+					type: "separator",
+					id: "project-delete-separator"
+				}, {
+					id: "delete",
+					label: t("workspace.delete"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconTrashOutlineRegular, {}),
+					danger: true
+				}];
 			};
 			const handleProjectMenuAction = (workspace, id) => {
 				if (busy !== void 0) return;
@@ -2861,6 +2921,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			const canDelete = canDeleteSession?.() === true;
 			const sessionMenu = (sessionId, path) => sessionMenuItems(t, {
 				unread: rowUnread(sessionId),
+				pinned: pinnedSessionIds.has(sessionId),
 				path,
 				includePath: true,
 				moveTargets: [],
@@ -3099,7 +3160,6 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 										handleProjectMenuAction(workspace, id);
 									},
 									portal: true,
-									dense: true,
 									getAnchorRect: menuAt === void 0 ? void 0 : () => pointerMenuRect(menuAt.x, menuAt.y),
 									anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 										type: "button",
@@ -3245,66 +3305,73 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionTime, { time: formatCompactTime(session.updatedAt, t, now) }),
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											className: "dcu-wb-quick-actions",
-											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-												type: "button",
-												className: "dcu-wb-more",
-												"aria-label": t("sessions.archive"),
-												onClick: (event) => {
-													event.stopPropagation();
-													run("archive", () => archiveSession(id));
-												},
-												children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(QuickArchiveIcon, {})
-											})
-										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "dcu-wb-actions",
-											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
-												open: sessionMenuOpen,
-												onClose: () => {
-													setMenu(void 0);
-												},
-												items: sessionMenu(id, path),
-												onSelect: (action) => {
-													if (busy !== void 0 || runSessionMoveAction(action, id)) return;
-													if (action === "rename") beginRename("session", id, session.displayTitle);
-													if (action === "unread") {
-														setUnreadSessionIds((ids) => toggleSessionId(ids, id));
+											children: [
+												/* 「更多」与归档、置顶同处一条悬停轨：同基线、2px 等间距。 */
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Menu, {
+													open: sessionMenuOpen,
+													onClose: () => {
 														setMenu(void 0);
-													}
-													if (action === "archive") run("archive", () => archiveSession(id));
-													if (action === "delete") {
-														setDeleteTarget({
-															id,
-															kind: "session",
-															title: session.displayTitle
-														});
-														setError(void 0);
-														setMenu(void 0);
-													}
-													if (action === "fork") run("fork", () => forkSession(id));
-													if (action === "openPath" && path !== void 0) openPathImmediately(path);
-													if (action === "copyPath") copy(path);
-													if (action === "copyTitle") copy(session.displayTitle);
-													if (action === "copyId") copy(id);
-												},
-												portal: true,
-												dense: true,
-												getAnchorRect: sessionMenuAt === void 0 ? void 0 : () => pointerMenuRect(sessionMenuAt.x, sessionMenuAt.y),
-												anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+													},
+													items: sessionMenu(id, path),
+													onSelect: (action) => {
+														if (busy !== void 0 || runSessionMoveAction(action, id)) return;
+														if (action === "rename") beginRename("session", id, session.displayTitle);
+														if (action === "unread") {
+															setUnreadSessionIds((ids) => toggleSessionId(ids, id));
+															setMenu(void 0);
+														}
+														if (action === "archive") run("archive", () => archiveSession(id));
+														if (action === "pin") run("pin", () => (pinnedSessionIds.has(id) ? unpinSession(id) : pinSession(id)));
+														if (action === "delete") {
+															setDeleteTarget({
+																id,
+																kind: "session",
+																title: session.displayTitle
+															});
+															setError(void 0);
+															setMenu(void 0);
+														}
+														if (action === "fork") run("fork", () => forkSession(id));
+														if (action === "openPath" && path !== void 0) openPathImmediately(path);
+														if (action === "copyPath") copy(path);
+														if (action === "copyTitle") copy(session.displayTitle);
+														if (action === "copyId") copy(id);
+													},
+													portal: true,
+													getAnchorRect: sessionMenuAt === void 0 ? void 0 : () => pointerMenuRect(sessionMenuAt.x, sessionMenuAt.y),
+													anchor: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+														type: "button",
+														className: "dcu-wb-more",
+														"aria-label": t("sessions.actions", { name: session.displayTitle }),
+														onClick: (event) => {
+															event.stopPropagation();
+															setMenu((current) => current?.id === id && current?.type === "session" ? void 0 : {
+																id,
+																type: "session"
+															});
+														},
+														children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEllipsisOutlineMedium, { size: 16 })
+													})
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 													type: "button",
-													className: "dcu-wb-more dcu-wb-context-anchor",
-													"aria-label": t("sessions.actions", { name: session.displayTitle }),
+													className: "dcu-wb-more",
+													"aria-label": t("sessions.archive"),
 													onClick: (event) => {
 														event.stopPropagation();
-														setMenu((current) => current?.id === id && current?.type === "session" ? void 0 : {
-															id,
-															type: "session"
-														});
+														run("archive", () => archiveSession(id));
 													},
-													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconEllipsisOutlineMedium, { size: 16 })
+													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(QuickArchiveIcon, {})
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionPinAction, {
+													pinned: pinnedSessionIds.has(id),
+													label: t(pinnedSessionIds.has(id) ? "sessions.unpin" : "sessions.pin"),
+													onToggle: () => {
+														run("pin", () => (pinnedSessionIds.has(id) ? unpinSession(id) : pinSession(id)));
+													}
 												})
-											})
-										})
+											]
+										}),
 									]
 								}, id);
 							}),
@@ -4130,6 +4197,10 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 											onArchive: () => {
 												run("archive", () => archiveSession(id));
 											},
+											pinned: pinnedSessionIds.has(id),
+											onPin: () => {
+												run("pin", () => (pinnedSessionIds.has(id) ? unpinSession(id) : pinSession(id)));
+											},
 											onHover: (event) => {
 												const box = hoverCardAnchor(event.currentTarget.getBoundingClientRect());
 												showTip({
@@ -4161,6 +4232,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 													setMenu(void 0);
 												}
 												if (action === "archive") run("archive", () => archiveSession(id));
+												if (action === "pin") run("pin", () => (pinnedSessionIds.has(id) ? unpinSession(id) : pinSession(id)));
 												if (action === "delete") {
 													setDeleteTarget({
 														id,
@@ -4196,6 +4268,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 							if (action === "rename") beginRename("session", id, session.displayTitle);
 							if (action === "unread") setUnreadSessionIds((ids) => toggleSessionId(ids, id));
 							if (action === "archive") run("archive", () => archiveSession(id));
+							if (action === "pin") run("pin", () => (pinnedSessionIds.has(id) ? unpinSession(id) : pinSession(id)));
 							if (action === "delete") {
 								setDeleteTarget({
 									id,
@@ -4212,7 +4285,6 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 							setHeaderMenu(void 0);
 						},
 						portal: true,
-						dense: true,
 						side: "bottom",
 						align: "start",
 						getAnchorRect: () => headerMenu.getRect(),
@@ -4834,6 +4906,10 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			"sessions.renameFailed": "暂时无法重命名该会话，请稍后重试。",
 			"sessions.archive": "归档会话",
 			"sessions.archiveFailed": "暂时无法归档该会话，请稍后重试。",
+			"sessions.pin": "置顶会话",
+			"sessions.unpin": "取消置顶",
+			"sessions.pinFailed": "暂时无法置顶该会话，请稍后重试。",
+			"sessions.unpinFailed": "暂时无法取消置顶，请稍后重试。",
 			"sessions.delete": "删除会话",
 			"sessions.deleteDescription": "将永久删除会话“{name}”及其全部记录，此操作不可恢复。",
 			"sessions.deletePending": "正在删除会话…",
@@ -5136,6 +5212,10 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			"sessions.renameFailed": "The conversation could not be renamed. Try again later.",
 			"sessions.archive": "Archive conversation",
 			"sessions.archiveFailed": "The conversation could not be archived. Try again later.",
+			"sessions.pin": "Pin conversation",
+			"sessions.unpin": "Unpin conversation",
+			"sessions.pinFailed": "The conversation could not be pinned. Try again later.",
+			"sessions.unpinFailed": "The conversation could not be unpinned. Try again later.",
 			"sessions.delete": "Delete conversation",
 			"sessions.deleteDescription": "This permanently deletes “{name}” and all of its records. This cannot be undone.",
 			"sessions.deletePending": "Deleting conversation…",
@@ -5707,6 +5787,8 @@ export function apply(ctx: ClientContext): void {
 	registerInputHistory(ctx, NS)
 
 	const archiveSession = (sessionId: string) => runHostAction('archive', () => archiveHostSession(ctx, sessionId))
+	const pinSession = (sessionId: string) => runHostAction('pin', () => pinHostSession(ctx, sessionId))
+	const unpinSession = (sessionId: string) => runHostAction('unpin', () => unpinHostSession(ctx, sessionId))
 	const forkSession = async (sessionId: string) => {
 		await runHostAction('fork', () => forkHostSession(ctx, sessionId))
 	}
@@ -5756,6 +5838,8 @@ export function apply(ctx: ClientContext): void {
 		},
 		inject: () => ({
 			archiveSession,
+			pinSession,
+			unpinSession,
 			deleteSession,
 			canDeleteSession: () => hasArchiveSessionDelete(ctx.get('remote.workspaceRegistry' as never)),
 			deleteWorkspace: (workspaceId: string) => (ctx as any).workspaces.delete(workspaceId),
