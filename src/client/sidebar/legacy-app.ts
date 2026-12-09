@@ -8,6 +8,8 @@ import * as react from "react"
 import * as react_jsx_runtime from "react/jsx-runtime"
 import * as react_dom from "react-dom"
 import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-ui-primitives"
+import { registerPromptEnhance } from '../prompt-enhance/index.ts'
+import { buildOpenInAppMenuItem, createOpenInAppHandle, openInAppIconUrl, openInAppLabelKey, OPEN_IN_APP_NS, parseOpenInAppActionId } from './open-in-app.ts'
 		//#region src/client/session-host.ts
 		var UnknownSessionError = class extends Error {
 			constructor() {
@@ -365,6 +367,8 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 		const IconEditOutlineRegular = hostIcon("IconEditOutlineRegular", "IconEditOutline16");
 		const IconFolderCloseRegular = hostIcon("IconFolderCloseRegular", "IconFolderClose16");
 		const IconFolderOpenOutlineRegular = hostIcon("IconFolderOpenOutlineRegular", "IconFolderOpenOutline16");
+		/** 「在应用中打开」这一项与图标回退都用参照实现的上升箭头（IconRightUpOutlineRegular）。 */
+		const IconRightUpOutlineRegular = hostIcon("IconRightUpOutlineRegular", "IconRightUpOutline16");
 		const IconMailReadOutlineRegular = hostIcon("IconMailReadOutlineRegular", "IconMailReadOutline16");
 		const IconMailUnreadOutlineRegular = hostIcon("IconMailUnreadOutlineRegular", "IconMailUnreadOutline16");
 		const IconPinFillRegular = hostIcon("IconPinFillRegular", "IconPinFill16");
@@ -2200,6 +2204,8 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 .dcu-wb-section+.dcu-wb-section{margin-top:12px}
 .dcu-wb-section-head{position:relative;display:flex;align-items:center;min-height:24px;padding:0;border-radius:6px}.dcu-wb-section-head:hover .dcu-wb-actions{display:flex}.dcu-wb-section-label{position:relative;display:flex;align-items:center;gap:4px;flex:1;min-width:0;min-height:24px;border:0;padding:2px 4px 2px 12px;background:transparent;color:var(--dcu-sidebar-tertiary);font:13px/20px var(--dsw-font-family);font-weight:400;letter-spacing:0;text-align:left;cursor:pointer}.dcu-wb-section-caret{display:grid;place-items:center;flex:none;width:12px;height:12px;color:currentColor;opacity:0;transform:rotate(0deg);transform-origin:50% 50%;transition:opacity 120ms ease,transform 160ms ease}.dcu-wb-section-head .dcu-wb-section-caret{position:absolute;left:0;top:6px}.dcu-wb-section-caret svg{display:block}.dcu-wb-section-head:hover .dcu-wb-section-caret,.dcu-wb-section-label:focus-visible .dcu-wb-section-caret{opacity:.78}.dcu-wb-section-label[aria-expanded=true] .dcu-wb-section-caret{transform:rotate(90deg)}.dcu-wb-section-body{display:block}.dcu-wb-section-body[data-open=false]{display:none}.dcu-wb-section-body>div{min-height:0}.dcu-wb-section-body[data-open=true]>div{animation:dcu-wb-section-in 140ms cubic-bezier(.16,1,.3,1)}@keyframes dcu-wb-section-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.dcu-wb-section-caret{transition:none}.dcu-wb-section-body[data-open=true]>div{animation:none}}
 .dcu-wb-project{position:relative;min-width:0}
+/* 「在应用中打开」子菜单里的应用图标：14px 方形、不拉伸，与菜单文字基线对齐。 */
+.dcu-wb-app-icon{display:block;width:14px;height:14px;object-fit:contain;border-radius:3px}
 .dcu-wb-collection-head .dcu-wb-more{opacity:0;pointer-events:none}
 .dcu-wb-collection-head:hover .dcu-wb-more,.dcu-wb-collection-head:focus-within .dcu-wb-more,.dcu-wb-collection-head .dcu-wb-more[aria-expanded=true]{opacity:1;pointer-events:auto}
 @media (pointer:coarse){.dcu-wb-collection-head .dcu-wb-more{opacity:1;pointer-events:auto}}
@@ -2311,7 +2317,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				addWorkspaceShortcutAria
 			}) });
 		}
-		function CodexWorkspaceTree({ wide, searchSignal = 0, useSessions, useSessionPendingInteraction, useSessionStatus, useWorkspaces, t, archiveSession, pinSession, unpinSession, deleteSession, deleteWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, moveSession, openPath, openSession, renameSession, renameWorkspace, startSession, canDeleteSession, panelActive = false, requestAddWorkspace, addWorkspaceShortcutAria }) {
+		function CodexWorkspaceTree({ wide, searchSignal = 0, useSessions, useSessionPendingInteraction, useSessionStatus, useWorkspaces, t, archiveSession, pinSession, unpinSession, deleteSession, deleteWorkspace, forkSession, insertSessionBefore, insertWorkspaceBefore, moveSession, openPath, openSession, renameSession, renameWorkspace, startSession, canDeleteSession, panelActive = false, requestAddWorkspace, addWorkspaceShortcutAria, openInApp, openInAppT }) {
 			const sessions = useSessions((state) => state);
 			const now = useSharedNow();
 			const pendingInteractions = useHostPendingInteractions(useSessionPendingInteraction, useSessionStatus);
@@ -2324,6 +2330,18 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 			const [expanded, setExpanded] = (0, react.useState)(() => readTreeExpansionState(storage$1(), WORKSPACE_EXPANSION_STORAGE_KEY));
 			const [sessionWindows, setSessionWindows] = (0, react.useState)({});
 			const [searchExpanded, setSearchExpanded] = (0, react.useState)(false);
+			/** 「在应用中打开」：探测到的应用目录与一次打开的进行态（并发点击忽略）。 */
+			const [openInAppApps, setOpenInAppApps] = (0, react.useState)(() => openInApp?.apps() ?? []);
+			const [openInAppBusy, setOpenInAppBusy] = (0, react.useState)(false);
+			// 探测一次可用应用（与参照实现的 controller.load() 同语义，失败即无此项）。
+			(0, react.useEffect)(() => {
+				if (openInApp === void 0) return;
+				let live = true;
+				void openInApp.refresh().then(() => {
+					if (live) setOpenInAppApps(openInApp.apps());
+				});
+				return () => { live = false; };
+			}, []);
 			const [searchQuery, setSearchQuery] = (0, react.useState)("");
 			const searchInputRef = (0, react.useRef)();
 			const closeSearch = () => {
@@ -2826,6 +2844,60 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 				setWorkspaceGroups((current) => assignWorkspaceToGroup(current, workspaceId, groupId));
 				if (pinnedWorkspaceIdsRef.current.includes(workspaceId)) setPinnedWorkspaceIds((ids) => ids.filter((id) => id !== workspaceId));
 			};
+			/**
+			 * 「在应用中打开」：与中间面板同名项共用宿主端点与文案（见 ./open-in-app.ts）。
+			 * 应用目录来自宿主探测结果，路径用项目自身路径——参照项拿的是当前会话的工作目录，
+			 * 侧栏项目项没有会话上下文，项目路径就是它等价的工作目录。
+			 */
+			/**
+			 * 单个应用的图标：宿主抽出的真实图标（与中间面板同一个来源），加载失败或
+			 * 宿主没给图标时回退成上升箭头——与参照实现的 ApplicationIcon 一致。
+			 */
+			const OpenInAppIcon = ({ appId }) => {
+				const [failed, setFailed] = (0, react.useState)(false);
+				if (failed) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconRightUpOutlineRegular, {});
+				return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
+					src: openInAppIconUrl(appId),
+					width: 14,
+					height: 14,
+					alt: "",
+					draggable: false,
+					className: "dcu-wb-app-icon",
+					onError: () => { setFailed(true); }
+				});
+			};
+			const openInAppItems = (path) => openInApp === void 0
+				? []
+				: buildOpenInAppMenuItem({
+					path,
+					apps: openInAppApps,
+					label: (appId) => {
+						const key = openInAppLabelKey(appId)
+						return key === void 0 || openInAppT === void 0 ? appId : openInAppT(key)
+					},
+					t: (key) => openInAppT === void 0 ? key : openInAppT(key),
+					busy: openInAppBusy
+				},
+				() => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconRightUpOutlineRegular, {}),
+				(appId) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(OpenInAppIcon, { appId }),
+				(appId) => launchInApp(path, appId));
+			/** 发起一次「在应用中打开」；并发点击忽略，失败时在侧栏顶部报错（与 openPath 同一条通道）。 */
+			const launchInApp = (path, appId) => {
+				if (openInApp === void 0 || path === void 0) return;
+				if (openInAppBusy) return;
+				setMenu(void 0);
+				setOpenInAppBusy(true);
+				void openInApp.launch(appId, path).then((opened) => {
+					setOpenInAppBusy(false);
+					if (opened) return;
+					const key = openInAppLabelKey(appId);
+					const name = key === void 0 ? appId : openInAppT(key);
+					setError(openInAppT("path.openError").replace("{app}", name));
+				}, () => {
+					setOpenInAppBusy(false);
+					setError(openInAppT("path.openError").replace("{app}", appId));
+				});
+			};
 			/** 项目「更多」菜单：条目与图标对齐原生 workspace context-menu。 */
 			const projectMenu = (workspace) => {
 				const workspaceId = String(workspace.workspaceId);
@@ -2862,7 +2934,7 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 					id: "openPath",
 					label: t("workspace.openPath"),
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconFolderOpenOutlineRegular, {})
-				}, {
+				}, ...openInAppItems(workspace.path), {
 					type: "separator",
 					id: "project-archive-separator"
 				}, {
@@ -2908,6 +2980,8 @@ import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-
 					setMenu(void 0);
 				}
 				if (id === "openPath") openPathImmediately(workspace.path);
+				const openInAppId = parseOpenInAppActionId(id);
+				if (openInAppId !== void 0) launchInApp(workspace.path, openInAppId);
 				if (id === "delete") {
 					setDeleteTarget({
 						id: workspace.workspaceId,
@@ -5785,6 +5859,12 @@ export function apply(ctx: ClientContext): void {
 	ctx.effect(() => () => workspaceShortcuts.dispose(), 'dsh-best-workspace: workspace shortcuts')
 	registerWorkspaceDirectoryFlow(ctx)
 	registerInputHistory(ctx, NS)
+	// 「在应用中打开」共用一个进程级句柄：菜单渲染读它缓存的目录，点击走它的 launch。
+	// 文案复用参照插件注册的 open-in-app 命名空间，不另写一份翻译。
+	const openInApp = createOpenInAppHandle()
+	const openInAppT = ctx.locale.bind(OPEN_IN_APP_NS as never) as unknown as (key: string) => string
+	// 会话输入框左下角、权限选择框后面的「提示词优化」魔法棒（宿主端点由 src/prompt-enhance.ts 提供）。
+	registerPromptEnhance(ctx)
 
 	const archiveSession = (sessionId: string) => runHostAction('archive', () => archiveHostSession(ctx, sessionId))
 	const pinSession = (sessionId: string) => runHostAction('pin', () => pinHostSession(ctx, sessionId))
@@ -5837,6 +5917,8 @@ export function apply(ctx: ClientContext): void {
 			'sidebar.codex.directoryFlow': { kind: 'single', scope: 'root' },
 		},
 		inject: () => ({
+			openInApp,
+			openInAppT,
 			archiveSession,
 			pinSession,
 			unpinSession,

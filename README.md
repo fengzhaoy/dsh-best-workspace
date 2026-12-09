@@ -12,7 +12,7 @@
 
 > 社区维护的 DeepSeek Harness（DSH）界面插件，不是 DeepSeek 官方产品。
 
-插件只做两件事：**重绘 DSH Web 的左侧栏**（Codex 风格的项目 / 会话树），以及**给会话输入框加上 ↑↓ 翻历史**。对话视图、右侧栏和宿主渲染的其他区域保持原样。
+插件主要做两件事：**重绘 DSH Web 的左侧栏**（Codex 风格的项目 / 会话树），以及**给会话输入框加上 ↑↓ 翻历史**；另附一个可选的**输入框提示词优化（魔法棒）**。对话视图、右侧栏和宿主渲染的其他区域保持原样。
 
 ![DSH 工作区侧栏：项目 / 会话树、置顶与最近分区](assets/screenshots/sidebar.png)
 
@@ -39,6 +39,17 @@
 - **按目录独立记录**：同一目录下的所有会话共享一份历史，每个目录最多保留 200 条（最多 20 个目录，总量 1 MB）。
 - **不打扰原生交互**：中文输入法组词、光标在文本中间、按住 Ctrl / Cmd / Alt / Shift、消息提交中、有附件、菜单打开时，按键行为保持原样。
 - **视觉提示**：占位符右侧显示「↑↓ 翻历史」，窄屏自动隐藏。
+
+### 输入框提示词优化（魔法棒）
+
+- **位置**：输入框左下角，紧接在**权限选择框**后面（占位符 `conversation.input.left`，宿主内核渲染在 `conversation.input.permission` 之后）。
+- **一键原地改写**：点魔法棒，用**当前会话选中的模型**把草稿改写成目标 / 输入 / 边界齐全、可直接执行的提示词；结果落回输入框，**不发送、不运行**。
+- **随时反悔**：改写成功后的 30 秒内按钮变成回退箭头，点一下恢复原草稿；编辑器撤销栈里也是一步（<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd>）。
+- **可以中断**：运行中再点一下即取消；切换会话或视图也会中断，不会把结果写进别人的输入框。
+- **上下文感知**：会话里已经说定的目标与约束会作为上下文交给改写模型，结果不会和你之前的决定冲突（可在设置里关闭）。
+- **不编造、不反问**：草稿里你写的事实（数字、路径、版本、`@文件`）原样保留；草稿没说的内容交给执行方自行判断并说明假设，而不是占用你的输入框反问。
+- **空草稿不占位**：输入框为空时按钮不渲染，和宿主原生控件的习惯一致。
+- **设置**：`设置 → 提示词优化` 可指定专门用于改写的模型（默认跟随会话模型），以及是否参考会话上下文。
 
 ## 安装
 
@@ -93,6 +104,7 @@ dsh plugin --profile web remove ds-bot          # 以及其他接管左侧栏的
 | 重命名 | 对项目、分组或会话使用**重命名** |
 | 清理项目 | 右键项目 → **归档全部会话** 或 **删除** |
 | 翻历史 | 输入框为空时按 <kbd>↑</kbd> / <kbd>↓</kbd> |
+| 优化草稿 | 点输入框左下角的魔法棒；改写后再点一次回退箭头撤销 |
 
 ## 数据与隐私
 
@@ -100,6 +112,7 @@ dsh plugin --profile web remove ds-bot          # 以及其他接管左侧栏的
 - **旧存档迁移**：升级后首次启动会自动把旧文件名（codex-ui 时代）里的置顶与分组复制到新文件，**旧文件保留不删**——降级回旧版本时配置依然在。浏览器 localStorage 的置顶、分组、展开状态同理，均按需迁移。
 - **未读标记与输入历史**只存在当前浏览器的 `localStorage`，不跨浏览器 / 机器同步。输入历史按会话目录分桶，可随时清除浏览器数据。
 - **搜索**完全在本地完成，不发请求、不写偏好文件。
+- **提示词优化**通过宿主 API 通道上的两条端点完成：`/api/dsh-best-workspace/prompt-enhance`（`POST`，改写）与 `.../prompt-enhance/settings`（`GET` / `PUT`，偏好）。改写是一次真实的模型调用，草稿与上下文只在这一条请求里使用，不落盘；偏好写入 profile 目录下的 `.dsh-best-workspace-prompt-enhance.json`。
 - 插件**不写会话记录**，也不改动项目文件；归档、删除、分叉、移动都是宿主公共服务操作。
 - 偏好端点复用宿主 `connection` 服务的 host / origin 校验，服务不可用时直接拒绝而非放行。
 
@@ -119,10 +132,13 @@ dsh plugin --profile web remove ds-bot          # 以及其他接管左侧栏的
 
 ```
 src/
-  index.ts                 Host 侧：工作区偏好端点
+  index.ts                 Host 侧：工作区偏好端点 + 提示词优化端点挂载
+  prompt-enhance.ts        Host 侧：提示词改写（路由注册、上下文、模型调用）
+  shared/                  两侧共用的路由常量与应答信封
   client/
     index.ts               客户端入口：导出 apply / inject
     sidebar/legacy-app.ts  侧栏与输入历史实现（槽位、树、菜单、键位）
+    prompt-enhance/        魔法棒按钮、设置页、偏好 store、样式
 locale/{en,zh}.json        DSH 插件设置页展示的元数据（meta.title / description）
 cordis.patch.yml           profile 启动时应用的 bundle 补丁
 ```
@@ -135,6 +151,8 @@ pnpm run build        # tsc --noEmit && tsdown
 构建产出 `lib/index.mjs`、`lib/index.d.mts`、`lib/client.js`。`lib/` 提交进仓库，CI 会在重新构建结果与提交内容不一致时失败。React 与 `@deepseek-ai/dsh-client-ui-primitives` 不打包，运行时由宿主模块表提供。
 
 DSH 包版本只在 [pnpm-workspace.yaml](pnpm-workspace.yaml) 的 `catalog:` 中声明一次，升级 DSH 只改这一处。
+
+声明在 `devDependencies` 里的 DSH 包只有两类：`cordis` / `dsh-client-ui-primitives`（运行期由宿主模块表提供，这里只为类型与本地 peer 解析），以及 `dsh-client-locale`、`dsh-client-ui-{renderer,slots,conversation,settings}`（**仅用于类型**——它们提供 `ctx.locale`、`ctx.slots` 与各槽位的声明合并点，不会打进产物）。新增功能时若只需要运行期能力，不要额外加 `@deepseek-ai/*` 依赖。
 
 本地试用当前代码：
 

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DSH Workspace Sidebar",
-    "description": "A Codex-style left sidebar for DeepSeek Harness: a custom project/session tree with grouping, pinning, collapse, drag reordering, and ↑/↓ input history, plus session rename, unread, archive, delete, and context menus."
+    "description": "A Codex-style left sidebar for DeepSeek Harness: a custom project/session tree with grouping, pinning, collapse, drag reordering, and ↑/↓ input history, plus session rename, unread, archive, delete, and context menus — and a magic-wand prompt enhancer beside the composer permission picker."
   }
 }

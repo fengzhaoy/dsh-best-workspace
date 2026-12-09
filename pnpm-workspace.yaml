@@ -1,6 +1,18 @@
 autoInstallPeers: false
 
 # DSH 版本集中配置：package.json 用 "catalog:" 引用，改版本只改这一处。
+#
+# 只有这两类包需要声明：
+#   - cordis / dsh-client-ui-primitives —— 运行期由宿主模块表提供，这里只为了类型与
+#     本地构建时的 peer 解析；
+#   - dsh-client-locale / -ui-renderer / -ui-slots / -ui-conversation / -ui-settings
+#     —— 仅用于类型：它们提供 ctx.locale、ctx.slots 与各槽位的类型声明合并点，
+#     不会打进产物（打包时这些模块一律 neverBundle）。
 catalog:
   '@deepseek-ai/cordis': 4.0.5
+  '@deepseek-ai/dsh-client-locale': 0.2.1-rc.3
+  '@deepseek-ai/dsh-client-ui-conversation': 0.2.1-rc.3
   '@deepseek-ai/dsh-client-ui-primitives': 0.2.1-rc.3
+  '@deepseek-ai/dsh-client-ui-renderer': 0.2.1-rc.3
+  '@deepseek-ai/dsh-client-ui-settings': 0.2.1-rc.3
+  '@deepseek-ai/dsh-client-ui-slots': 0.2.1-rc.3

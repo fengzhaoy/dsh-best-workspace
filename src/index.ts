@@ -4,6 +4,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
+import { registerPromptEnhanceRoutes } from './prompt-enhance.ts'
+
+export { registerPromptEnhanceRoutes }
 
 /**
  * Host 侧只保留一个业务端点：工作区偏好（置顶 / 分组）的读写。
@@ -17,6 +20,32 @@ const PREFERENCES_FILE = '.dsh-best-workspace-preferences.json'
 /** 旧版本（codex-ui 时代）的存档位置；仅用于首次启动时迁移一次。 */
 const LEGACY_PREFERENCES_FILE = '.dsh-codex-ui-preferences.json'
 const MAX_BODY_BYTES = 32 * 1024
+
+/** 端点注册的延后重试：服务迟到时最多再试几次，之后只记一次警告。 */
+const ENHANCE_RETRY_DELAYS_MS = [100, 300, 1000, 2500]
+
+function retryPromptEnhanceRoutes(
+  ctx: Context,
+  first: { enhance: boolean; settings: boolean },
+): void {
+  let attempt = 0
+  let last = first
+  const tick = (): void => {
+    const delay = ENHANCE_RETRY_DELAYS_MS[attempt]
+    if (delay === undefined) {
+      ctx.logger?.warn?.('dsh-best-workspace: 提示词优化端点仍未注册，输入框魔法棒将不可用。', last)
+      return
+    }
+    attempt += 1
+    const timer = setTimeout(() => {
+      last = registerPromptEnhanceRoutes(ctx)
+      if (last.enhance && last.settings) return
+      tick()
+    }, delay)
+    timer.unref?.()
+  }
+  tick()
+}
 
 interface WorkspaceGroup {
   id: string
@@ -264,6 +293,14 @@ function reject(response: ServerResponse, rejection: number): false {
 }
 
 export function apply(ctx: Context): void {
+  // 会话输入框「提示词优化」的两条端点（改写 + 偏好），与工作区偏好互不影响。
+  const enhance = registerPromptEnhanceRoutes(ctx)
+  if (!enhance.enhance || !enhance.settings) {
+    // 服务加载有先后：connection / webServer 可能在本插件之后才挂上。
+    // 这里只做有限的延后重试，不会随认证状态反复重建。
+    retryPromptEnhanceRoutes(ctx, enhance)
+  }
+
   ctx.effect(() => {
     const webServer = readService(ctx, 'webServer')
     if (typeof webServer?.register !== 'function') {
