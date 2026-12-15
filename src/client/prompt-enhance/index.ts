@@ -26,6 +26,8 @@ import type {} from './namespaces.ts'
 export const INPUT_NS = 'dsh-best-workspace.prompt-enhance'
 /** 设置页文案的命名空间。 */
 export const SETTINGS_NS = 'dsh-best-workspace.prompt-enhance.settings'
+/** 心法库弹窗的文案命名空间。 */
+export const HEART_NS = 'dsh-best-workspace.prompt-enhance.heart'
 
 const zh = {
   'input.enhance.action': '优化提示词',
@@ -35,6 +37,17 @@ const zh = {
   'input.enhance.busy': '消息正在发送，请稍后再优化。',
   'input.enhance.conflict': '草稿在优化期间被修改过，结果没有覆盖你的内容。',
   'input.enhance.failed': '提示词优化失败，草稿保持不变。',
+  'input.enhance.pickHeart': '选择心法',
+  'input.enhance.pickHeartHint': '打开心法库：挑一套心法、填条款摘要，或直接点魔法棒让它自动判定',
+  'input.heart.library': '心法库',
+  'input.heart.chip': '已用：{name}（{source}）',
+  'input.heart.chipHint': '这次改写套用的心法，点击换一个',
+  'input.heart.source.auto': '自动判定',
+  'input.heart.source.explicit': '手动指定',
+  'input.heart.source.preference': '跟随设置',
+  'input.heart.selected': '已切换心法，下次改写生效。',
+  'input.heart.filled': '已填入条款摘要',
+  'input.heart.filledUndo': '撤销这次填入，恢复原来的草稿',
 }
 
 const en = {
@@ -45,6 +58,47 @@ const en = {
   'input.enhance.busy': 'A message is being sent; try again in a moment.',
   'input.enhance.conflict': 'The draft changed while enhancing, so the result was not applied.',
   'input.enhance.failed': 'Prompt enhancement failed; the draft is unchanged.',
+  'input.enhance.pickHeart': 'Choose method',
+  'input.enhance.pickHeartHint': 'Open the method library to pick one, fill its snippet, or just hit the wand and let it decide',
+  'input.heart.library': 'Method library',
+  'input.heart.chip': 'Method: {name} ({source})',
+  'input.heart.chipHint': 'The method this rewrite used; click to change it',
+  'input.heart.source.auto': 'auto',
+  'input.heart.source.explicit': 'chosen',
+  'input.heart.source.preference': 'from settings',
+  'input.heart.selected': 'Method switched; it applies from the next rewrite.',
+  'input.heart.filled': 'Snippet filled in',
+  'input.heart.filledUndo': 'Undo the fill and restore the previous draft',
+}
+
+const heartZh = {
+  'heart.dialog.title': '心法库',
+  'heart.dialog.description': '这些心法来自土豆姐的提示词心法。选中一份后，改写会把它的条款一起交给模型；也可以只把条款摘要填进输入框。',
+  'heart.dialog.close': '关闭',
+  'heart.dialog.done': '完成',
+  'heart.dialog.fill': '填入条款摘要',
+  'heart.dialog.use': '用这份改写',
+  'heart.current': '当前',
+  'heart.section.snippet': '条款摘要（填入输入框时写的就是这一段）',
+  'heart.section.rules': '注入改写的规则',
+  'heart.rules.note': '下面是改写时追加给模型的规则，看到的和实际生效的是同一份。',
+  'heart.auto.title': '自动判定',
+  'heart.auto.summary': '每次按草稿内容自动挑一份心法，猜错可以在这里手动改。',
+}
+
+const heartEn = {
+  'heart.dialog.title': 'Method library',
+  'heart.dialog.description': 'These methods come from Poteto\'s prompting principles. A chosen method rides along with the rewrite; you can also fill only its snippet into the composer.',
+  'heart.dialog.close': 'Close',
+  'heart.dialog.done': 'Done',
+  'heart.dialog.fill': 'Fill the snippet',
+  'heart.dialog.use': 'Rewrite with this',
+  'heart.current': 'current',
+  'heart.section.snippet': 'Snippet (this is what filling the composer writes)',
+  'heart.section.rules': 'Rules injected into the rewrite',
+  'heart.rules.note': 'The rules below are what gets added for the model; what you read here is what runs.',
+  'heart.auto.title': 'Auto-detect',
+  'heart.auto.summary': 'Pick a method from the draft each time; correct it here when the guess is wrong.',
 }
 
 const settingsZh = {
@@ -61,6 +115,9 @@ const settingsZh = {
   'settings.promptEnhance.model': '模型',
   'settings.promptEnhance.context': '参考会话上下文',
   'settings.promptEnhance.contextHint': '把本轮对话已经说定的目标与约束一起交给改写的模型，结果不会与你之前的决定冲突。',
+  'settings.promptEnhance.heart': '默认心法',
+  'settings.promptEnhance.heartHint': '改写时追加哪套心法条款。自动判定会按草稿内容挑，猜错了在输入框的「选择心法」里改。',
+  'settings.promptEnhance.heartAuto': '自动判定（推荐）',
   'settings.promptEnhance.on': '已开启',
   'settings.promptEnhance.off': '已关闭',
   'settings.promptEnhance.saved': '已保存',
@@ -82,6 +139,9 @@ const settingsEn = {
   'settings.promptEnhance.model': 'Model',
   'settings.promptEnhance.context': 'Reference the conversation',
   'settings.promptEnhance.contextHint': 'Pass the goals and constraints already settled in this conversation to the rewriting model, so the result cannot contradict them.',
+  'settings.promptEnhance.heart': 'Default method',
+  'settings.promptEnhance.heartHint': 'Which method rides along with every rewrite. Auto-detect reads the draft; correct a wrong guess from the composer chip.',
+  'settings.promptEnhance.heartAuto': 'Auto-detect (recommended)',
   'settings.promptEnhance.on': 'On',
   'settings.promptEnhance.off': 'Off',
   'settings.promptEnhance.saved': 'Saved',
@@ -192,8 +252,10 @@ function resolveClientRoute(ctx: ClientContext, sessionId: string): { provider: 
 export function registerPromptEnhance(ctx: ClientContext): void {
   const locale = ctx.locale as unknown as { register: (ns: string, dict: object) => () => void, bind: (ns: string) => (key: string) => string }
   ctx.effect(() => locale.register(INPUT_NS, { zh, en }), 'dsh-best-workspace: prompt-enhance copy')
+  ctx.effect(() => locale.register(HEART_NS, { zh: heartZh, en: heartEn }), 'dsh-best-workspace: prompt-enhance heart copy')
   ctx.effect(() => locale.register(SETTINGS_NS, { zh: settingsZh, en: settingsEn }), 'dsh-best-workspace: prompt-enhance settings copy')
   const tInput = locale.bind(INPUT_NS)
+  const tHeart = locale.bind(HEART_NS)
   const tSettings = locale.bind(SETTINGS_NS)
   primeEnhancePreferences()
 
@@ -208,7 +270,10 @@ export function registerPromptEnhance(ctx: ClientContext): void {
       ...createEnhanceInjected(ctx, sessionId),
       // 输入框正在显示的模型：和模型选择器同一份数据，用户换了模型下一次点击就是新路由。
       route: resolveClientRoute(ctx, sessionId),
-      t: tInput as (key: string) => string,
+      t: ((key: string) => {
+        // 输入框按钮同时用到输入框与心法库两套文案：按前缀分流，调用方不必关心命名空间。
+        return (key.startsWith('heart.') ? tHeart(key) : tInput(key))
+      }) as (key: string) => string,
     }),
   }, EnhanceButton as any))
 

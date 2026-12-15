@@ -17,8 +17,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSyncExternalStore } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ENHANCE_PATH } from '../../shared/prompt-enhance-protocol.ts'
+import { ENHANCE_PATH, HEART_METHOD_AUTO } from '../../shared/prompt-enhance-protocol.ts'
 import type { EnhanceResponse } from '../../shared/prompt-enhance-protocol.ts'
+import { heartMethodById } from '../../shared/heart-methods.ts'
+import { HeartLibraryDialog, snippetText } from './HeartLibraryDialog.tsx'
 import { enhanceStore, getEnhanceSnapshot, subscribeEnhance } from './store.ts'
 import { ENHANCE_BUTTON_CSS, enhanceButtonClass } from './styles.ts'
 
@@ -48,6 +50,22 @@ function UndoIcon({ size = 16 }: { size?: number }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  )
+}
+
+/** 心法库图标：叠起来的几行文本，暗示“一叠可选的写法”，和魔法棒区分开。 */
+export function HeartLibraryIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden fill="none">
+      <path
+        d="M3.2 3.4h7.2a1.6 1.6 0 0 1 1.6 1.6v7.6M4.9 6h4.4M4.9 8.5h4.4M4.9 11h2.6"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M12 5.2v8.4a1.5 1.5 0 0 1-1.5 1.5H4.2a1.5 1.5 0 0 1-1.5-1.5V5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
   )
 }
@@ -93,6 +111,10 @@ type Phase = 'idle' | 'running'
 interface Applied {
   readonly original: string
   readonly sessionId: string
+  /** 这次改写实际套用的心法（自动判定时是判定结果）。 */
+  readonly heartMethod: string
+  /** 心法来源：用户手选、跟随设置、还是自动判定。 */
+  readonly heartMethodSource: 'explicit' | 'preference' | 'auto'
 }
 
 const UNDO_WINDOW_MS = 30_000
@@ -102,8 +124,13 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
   const [phase, setPhase] = useState<Phase>('idle')
   const [applied, setApplied] = useState<Applied | null>(null)
   const [draft, setDraft] = useState('')
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  /** 一次“填入输入框”的原文，供 Ctrl 撤销/再次点击恢复；与改写撤销分开，互不覆盖。 */
+  const [filled, setFilled] = useState<{ original: string } | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const undoRef = useRef<Applied | null>(null)
+  /** 本轮会话里用户手选的档位；undefined 表示跟随设置（auto 或设置里固定）。 */
+  const [picked, setPicked] = useState<string | undefined>(undefined)
 
   // 宿主对 input.left 只给稳定回调，不给草稿：草稿按 revision 自行轮询快照。
   useEffect(() => {
@@ -145,6 +172,32 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
     focus()
   }, [focus, notify, t, writeDraft])
 
+  /** 把某档心法的条款摘要写回输入框（只写摘要，不写全文），保留原文供撤销。 */
+  const fillSnippet = useCallback((id: string) => {
+    const snippet = snippetText(id)
+    if (snippet === '') return
+    const state = readInput()
+    if (state.phase !== 'plain') {
+      notify('info', t('input.enhance.busy'))
+      return
+    }
+    writeDraft(snippet)
+    setDraft(snippet)
+    setFilled({ original: state.draft })
+    setApplied(null)
+    notify('info', t('input.heart.filled'))
+    focus()
+  }, [focus, notify, readInput, t, writeDraft])
+
+  const restoreFilled = useCallback(() => {
+    if (filled === null) return
+    writeDraft(filled.original)
+    setDraft(filled.original)
+    setFilled(null)
+    notify('info', t('input.enhance.undone'))
+    focus()
+  }, [filled, focus, notify, t, writeDraft])
+
   const enhance = useCallback(async () => {
     const state = readInput()
     const original = state.draft
@@ -168,6 +221,8 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
           sessionId,
           references: [...state.references],
           useContext: preferences.useContext,
+          // 手选优先；没手选时把设置里的档位一起带上（'auto' 就是让宿主判定）。
+          heartMethod: picked ?? preferences.heartMethod,
           ...(route === undefined ? {} : { route }),
           ...(preferences.useContext ? { history: readHistory() } : {}),
           requestId: String(Date.now()),
@@ -187,9 +242,15 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
       }
       writeDraft(body.prompt)
       setDraft(body.prompt)
-      const last = { original, sessionId }
+      const last = {
+        original,
+        sessionId,
+        heartMethod: body.heartMethod ?? '',
+        heartMethodSource: body.heartMethodSource ?? 'auto',
+      }
       undoRef.current = last
       setApplied(last)
+      setFilled(null)
       focus()
     } catch (error) {
       if ((error as { name?: string })?.name !== 'AbortError') {
@@ -201,13 +262,13 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
         setPhase('idle')
       }
     }
-  }, [focus, notify, preferences.useContext, readHistory, readInput, route, sessionId, t, writeDraft])
+  }, [focus, notify, picked, preferences.heartMethod, preferences.useContext, readHistory, readInput, route, sessionId, t, writeDraft])
 
   // 设置里关掉「显示提示词优化图标」时整块不渲染（进行中的请求仍会跑完并写回）。
   if (!preferences.enabled && phase !== 'running') return null
 
-  // 空草稿时和原生控件一样不占位。
-  if (draft.trim() === '' && applied === null && phase === 'idle') return null
+  // 空草稿时和原生控件一样不占位；但心法库入口始终在，否则草稿为空时就没法先挑心法。
+  const showEnhance = !(draft.trim() === '' && applied === null && phase === 'idle')
 
   const label = phase === 'running'
     ? t('input.enhance.running')
@@ -227,31 +288,91 @@ export function EnhanceButton({ sessionId, route, t, readInput, readHistory, wri
     void enhance()
   }
 
+  const appliedMethod = applied === null ? undefined : heartMethodById(applied.heartMethod)
+  const chipText = applied === null
+    ? t('input.enhance.pickHeart')
+    : t('input.heart.chip')
+      .replace('{name}', appliedMethod?.title ?? applied.heartMethod)
+      .replace('{source}', t(applied.heartMethodSource === 'auto' ? 'input.heart.source.auto' : applied.heartMethodSource === 'preference' ? 'input.heart.source.preference' : 'input.heart.source.explicit'))
+
   return (
     <>
       <style>{ENHANCE_BUTTON_CSS}</style>
-      <Tooltip label={label} side="top" delayMs={400} portal>
+      {showEnhance ? (
+        <Tooltip label={label} side="top" delayMs={400} portal>
+          <button
+            type="button"
+            className={enhanceButtonClass.trigger}
+            data-prompt-enhance
+            data-phase={phase}
+            data-applied={applied === null ? undefined : ''}
+            aria-label={label}
+            aria-busy={phase === 'running'}
+            // 保持焦点留在编辑器里：右键菜单 / 对话框不会被按钮抢走。
+            onMouseDown={(event) => { event.preventDefault() }}
+            onClick={onClick}
+          >
+            {phase === 'running' ? <SpinnerIcon /> : applied !== null ? <UndoIcon /> : <MagicWandIcon />}
+          </button>
+        </Tooltip>
+      ) : null}
+
+      {/* 心法库入口（唯一）。图标按钮，和魔法棒同一档命中区；改写后用一个小角标显示本次套用的心法。 */}
+      <Tooltip
+        label={applied === null ? t('input.enhance.pickHeartHint') : chipText}
+        side="top"
+        delayMs={400}
+        portal
+      >
         <button
           type="button"
           className={enhanceButtonClass.trigger}
-          data-prompt-enhance
-          data-phase={phase}
-          data-applied={applied === null ? undefined : ''}
-          aria-label={label}
-          aria-busy={phase === 'running'}
-          // 保持焦点留在编辑器里：右键菜单 / 对话框不会被按钮抢走。
+          data-heart-library
+          data-heart-chip={applied === null ? undefined : applied.heartMethod}
+          data-heart-source={applied === null ? undefined : applied.heartMethodSource}
+          aria-label={applied === null ? t('input.heart.library') : chipText}
           onMouseDown={(event) => { event.preventDefault() }}
-          onClick={onClick}
+          onClick={() => { setLibraryOpen(true) }}
         >
-          {/* 只保留图标：状态变化由图形本身表达（魔法棒 → 转圈 → 回退箭头），
-              文字只出现在悬浮提示与 aria-label 里，不挤占工具栏宽度。 */}
-          {phase === 'running' ? <SpinnerIcon /> : applied !== null ? <UndoIcon /> : <MagicWandIcon />}
+          <HeartLibraryIcon />
+          {/* 角标只放场景名首个汉字以外的一个圆点 + 场景名首字，保持 28px 命中区不被撑开。 */}
+          {applied === null ? null : (
+            <span className={enhanceButtonClass.chipBadge} aria-hidden>
+              {appliedMethod?.title.slice(0, 2) ?? ''}
+            </span>
+          )}
         </button>
       </Tooltip>
+
+      {filled !== null ? (
+        <button
+          type="button"
+          className={enhanceButtonClass.chip}
+          data-heart-filled=""
+          title={t('input.heart.filledUndo')}
+          onMouseDown={(event) => { event.preventDefault() }}
+          onClick={restoreFilled}
+        >
+          {t('input.heart.filled')}
+        </button>
+      ) : null}
+
+      <HeartLibraryDialog
+        open={libraryOpen}
+        onClose={() => { setLibraryOpen(false); focus() }}
+        value={picked ?? preferences.heartMethod}
+        onSelect={(id) => {
+          // 选 'auto' = 交还自动判定；选具体档位 = 本轮会话内手动覆盖到下次改选为止。
+          setPicked(id === HEART_METHOD_AUTO ? HEART_METHOD_AUTO : id)
+          notify('info', t('input.heart.selected'))
+          focus()
+        }}
+        onFill={fillSnippet}
+        t={t}
+      />
     </>
   )
 }
-
 /** 注册入口：把宿主 ctx 收敛成按钮需要的业务面。 */
 export function createEnhanceInjected(ctx: ClientContext, sessionId: string): EnhanceButtonInjected {
   const conversation = (ctx as any).conversation

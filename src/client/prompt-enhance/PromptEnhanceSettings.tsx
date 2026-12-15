@@ -8,6 +8,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ClientContext } from './context.ts'
 import { enhanceStore, getEnhanceSnapshot, subscribeEnhance } from './store.ts'
 import { PROMPT_ENHANCE_SETTINGS_CSS } from './styles.ts'
+import { HEART_METHODS } from '../../shared/heart-methods.ts'
+import { HEART_METHOD_AUTO } from '../../shared/prompt-enhance-protocol.ts'
 
 /** 宿主注入给设置面板的业务面。 */
 export interface PromptEnhanceSettingsInjected {
@@ -87,6 +89,24 @@ export function PromptEnhanceSettings({ t, listProviders, listModels }: Props) {
 
         {preferences.enabled ? (
           <div data-prompt-enhance-options>
+            <div className="dsh-bw-pe-row">
+              <label className="dsh-bw-pe-field" htmlFor="dsh-prompt-enhance-heart">
+                <span className="dsh-bw-pe-fieldText">{t('settings.promptEnhance.heart')}</span>
+                <span className="dsh-bw-pe-fieldHint">{t('settings.promptEnhance.heartHint')}</span>
+              </label>
+              <select
+                id="dsh-prompt-enhance-heart"
+                className="dsh-bw-pe-select"
+                value={preferences.heartMethod === HEART_METHOD_AUTO ? HEART_METHOD_AUTO : preferences.heartMethod}
+                onChange={(event) => { save({ heartMethod: event.target.value }, t('settings.promptEnhance.saved')) }}
+              >
+                <option value={HEART_METHOD_AUTO}>{t('settings.promptEnhance.heartAuto')}</option>
+                {HEART_METHODS.map((method) => (
+                  <option key={method.id} value={method.id}>{method.title}</option>
+                ))}
+              </select>
+            </div>
+
             <div className="dsh-bw-pe-row">
               <label className="dsh-bw-pe-field" htmlFor="dsh-prompt-enhance-follow">
                 <span className="dsh-bw-pe-fieldText">{t('settings.promptEnhance.route')}</span>

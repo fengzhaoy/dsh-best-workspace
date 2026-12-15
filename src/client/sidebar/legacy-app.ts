@@ -10,6 +10,8 @@ import * as react_dom from "react-dom"
 import * as _deepseek_ai_dsh_client_ui_primitives from "@deepseek-ai/dsh-client-ui-primitives"
 import { registerPromptEnhance } from '../prompt-enhance/index.ts'
 import { buildOpenInAppMenuItem, createOpenInAppHandle, openInAppIconUrl, openInAppLabelKey, OPEN_IN_APP_NS, parseOpenInAppActionId } from './open-in-app.ts'
+import { createQueueOrderInjected, QueueOrderPanel } from '../queue/QueueOrderPanel.tsx'
+import { registerDirectoryPicker } from '../directory-picker/index.tsx'
 		//#region src/client/session-host.ts
 		var UnknownSessionError = class extends Error {
 			constructor() {
@@ -4874,6 +4876,16 @@ import { buildOpenInAppMenuItem, createOpenInAppHandle, openInAppIconUrl, openIn
 			"settings.connecting": "连接中",
 			"settings.recovered": "连接成功",
 			"input.historyHint": "↑↓ 翻历史",
+			"queueOrder.title": "排队顺序",
+			"queueOrder.toEnd": "移到最后发送",
+			"queueOrder.moved": "已移到最后发送。",
+			"queueOrder.last": "已经在队列最后。",
+			"queueOrder.attachment": "含附件的排队消息不能移动，否则会丢附件。",
+			"queueOrder.busy": "正在移动，请稍候。",
+			"queueOrder.noText": "（非文本内容）",
+			"queueOrder.removeFailed": "无法从队列移除这条消息（可能已被发送或会话状态已变），请重试。",
+			"queueOrder.failed": "移动失败，消息已放回队列末尾。",
+			"queueOrder.failedUnrestored": "移动失败，请检查队列内容是否完整。",
 			"sidebar.label": "DSH 导航",
 			"sidebar.expand": "展开侧边栏",
 			"sidebar.collapse": "收缩侧边栏",
@@ -5180,6 +5192,16 @@ import { buildOpenInAppMenuItem, createOpenInAppHandle, openInAppIconUrl, openIn
 			"settings.connecting": "Connecting",
 			"settings.recovered": "Connected",
 			"input.historyHint": "↑↓ History",
+			"queueOrder.title": "Queue order",
+			"queueOrder.toEnd": "Move to the end of the queue",
+			"queueOrder.moved": "Moved to the end of the queue.",
+			"queueOrder.last": "Already last in the queue.",
+			"queueOrder.attachment": "Queued items with attachments cannot be moved; the attachment would be lost.",
+			"queueOrder.busy": "Moving, please wait.",
+			"queueOrder.noText": "(non-text content)",
+			"queueOrder.removeFailed": "Could not remove this message from the queue (it may have been sent already, or the session changed). Please try again.",
+			"queueOrder.failed": "Moving failed; the message was put back at the end of the queue.",
+			"queueOrder.failedUnrestored": "Moving failed; please check the queue contents.",
 			"sidebar.label": "DSH navigation",
 			"sidebar.expand": "Expand sidebar",
 			"sidebar.collapse": "Collapse sidebar",
@@ -5843,6 +5865,18 @@ function registerInputHistory(ctx, NS) {
 		order: -100,
 		locale: NS
 	}, InputHistoryHint));
+	// 排队消息「移到最后」：与宿主队列面板并列，只负责顺序，不接管编辑/删除/插话。
+	ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({
+		name: "conversation.input.dock",
+		id: "dsh-best-workspace-queue-order",
+		order: -90,
+		locale: NS,
+		inject: (sessionId) => ({
+			...createQueueOrderInjected(ctx, sessionId),
+			// 文案在注入时现绑定：这里的 t 属于本函数自己的 ctx，不能引用 apply() 里的 t。
+			t: ctx.locale.bind(NS) as unknown as (key: string) => string,
+		}),
+	}, QueueOrderPanel as any));
 }
 //#endregion
 
@@ -5858,6 +5892,9 @@ export function apply(ctx: ClientContext): void {
 	const workspaceShortcuts = createWorkspaceShortcutSource(ctx.slots)
 	ctx.effect(() => () => workspaceShortcuts.dispose(), 'dsh-best-workspace: workspace shortcuts')
 	registerWorkspaceDirectoryFlow(ctx)
+	// 「添加工作区」的对话框：补齐 sidebar / hero / picker 三处 directoryFlow 空洞。
+	// 必须在 registerWorkspaceDirectoryFlow 之后注册（它会监听同名的 sidebar 空洞并转发）。
+	registerDirectoryPicker(ctx)
 	registerInputHistory(ctx, NS)
 	// 「在应用中打开」共用一个进程级句柄：菜单渲染读它缓存的目录，点击走它的 launch。
 	// 文案复用参照插件注册的 open-in-app 命名空间，不另写一份翻译。

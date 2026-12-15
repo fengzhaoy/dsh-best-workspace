@@ -1,17 +1,22 @@
 /**
- * 「排队顺序」面板：在会话输入框上方提供排队消息的上移 / 下移。
+ * 「排队顺序」面板：把排队中的消息**移到末尾**。
  *
- * 挂载在 `conversation.input.dock`（与已有的输入历史条目并列），**不改宿主 DOM**，
- * 数据直接读会话的 `inbox` 投影，操作走宿主的 `updateQueue` 与 `prompt('queue')`。
- * 宿主自己的队列面板仍负责编辑 / 删除 / 插话，这里只负责顺序——两处职责不重叠。
+ * 挂载在 `conversation.input.dock`（与输入历史条目并列），不改宿主 DOM；
+ * 数据读会话的 `inbox` 投影，操作走宿主的 `updateQueue(remove)` + `prompt('queue')`。
+ *
+ * 只提供「移到末尾」而不做上移/下移：宿主没有重排动作，追加永远落在队尾，
+ * 相邻交换在语义上不成立（会变成双双挪到末尾）。原因见 ./queue-order.ts 顶部说明。
+ *
+ * 宿主的队列面板仍负责编辑 / 删除 / 插话，这里只负责顺序，职责不重叠。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import {
-  evaluateMove,
-  moveQueuedRow,
+  evaluateToEnd,
+  moveQueuedRowToEnd,
   previewOf,
   type MoveBlockReason,
+  type MoveOutcome,
   type QueuedRowLike,
 } from './queue-order.ts'
 import { QUEUE_ORDER_CSS } from './styles.ts'
@@ -20,8 +25,6 @@ import { QUEUE_ORDER_CSS } from './styles.ts'
 export interface QueueOrderInjected {
   /** 当前会话的排队消息（顺序即发送顺序）。 */
   readRows: () => readonly QueuedRowLike[]
-  /** 当前会话是否确实有回合在执行（只有此时移动才安全）。 */
-  isRunning: () => boolean
   /** 移除一条排队消息。 */
   remove: (itemId: string) => Promise<boolean>
   /** 把一段文本重新排到队尾。 */
@@ -34,12 +37,11 @@ interface Props extends QueueOrderInjected {
   t: (key: string) => string
 }
 
-/** 轮询周期：宿主投影变化不直接通知 dock，按节奏读快照即可（与输入历史面板一致）。 */
+/** 轮询周期：宿主投影变化不会直接通知 dock，按节奏读快照即可。 */
 const POLL_MS = 600
 
-export function QueueOrderPanel({ t, readRows, isRunning, remove, enqueue, notify }: Props) {
+export function QueueOrderPanel({ t, readRows, remove, enqueue, notify }: Props) {
   const [rows, setRows] = useState<readonly QueuedRowLike[]>(() => readRows())
-  const [running, setRunning] = useState<boolean>(() => isRunning())
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -47,50 +49,41 @@ export function QueueOrderPanel({ t, readRows, isRunning, remove, enqueue, notif
     const sync = (): void => {
       const next = readRows()
       setRows(current => (sameRows(current, next) ? current : next))
-      setRunning(isRunning())
     }
     sync()
     const timer = window.setInterval(sync, POLL_MS)
     return () => { window.clearInterval(timer) }
-  }, [isRunning, readRows])
+  }, [readRows])
 
   const reasonText = useCallback((reason: MoveBlockReason): string => {
     switch (reason) {
-      case 'first': return t('queueOrder.first')
       case 'last': return t('queueOrder.last')
       case 'attachment': return t('queueOrder.attachment')
-      case 'idle': return t('queueOrder.idle')
       default: return t('queueOrder.busy')
     }
   }, [t])
 
-  const move = useCallback((index: number, direction: 'up' | 'down'): void => {
+  const move = useCallback((index: number): void => {
     if (busy) return
-    const verdict = evaluateMove(rows, index, direction, { running, locked: busy })
+    const verdict = evaluateToEnd(rows, index, { locked: busy })
     if (!verdict.movable) {
       notify('info', reasonText(verdict.reason))
       return
     }
     setBusy(true)
-    void moveQueuedRow({ remove, enqueue }, rows, index, direction).then((outcome) => {
-      if (outcome.kind === 'moved') {
-        notify('info', t('queueOrder.moved'))
-        return
-      }
-      if (outcome.kind === 'refused') {
-        notify('info', reasonText(outcome.reason))
-        return
-      }
-      notify('error', outcome.restored ? t('queueOrder.failed') : t('queueOrder.failedUnrestored'))
-    }, () => {
-      notify('error', t('queueOrder.failedUnrestored'))
-    }).then(() => { setBusy(false) })
-  }, [busy, enqueue, notify, readRows, reasonText, remove, rows, running, t])
+    void moveQueuedRowToEnd({ remove, enqueue }, rows, index)
+      .then((outcome: MoveOutcome) => {
+        if (outcome.kind === 'moved') { notify('info', t('queueOrder.moved')); return }
+        if (outcome.kind === 'refused') { notify('info', reasonText(outcome.reason)); return }
+        // 移除失败＝队列没被动过；重发失败＝已移除、内容放回了队尾。两种提示分开，避免误导。
+        if (outcome.stage === 'remove') { notify('error', t('queueOrder.removeFailed')); return }
+        notify('error', outcome.restored ? t('queueOrder.failed') : t('queueOrder.failedUnrestored'))
+      }, () => { notify('error', t('queueOrder.failedUnrestored')) })
+      .then(() => { setBusy(false) })
+  }, [busy, enqueue, notify, reasonText, remove, rows, t])
 
-  // 队列不足以排序时不占位。
+  // 队列不足两条时没有「移到末尾」可做，不占位。
   if (rows.length < 2) return null
-
-  const disabled = busy || !running
 
   return (
     <div className="dsh-bw-qo" data-queue-order>
@@ -111,8 +104,8 @@ export function QueueOrderPanel({ t, readRows, isRunning, remove, enqueue, notif
       {expanded ? (
         <ol className="dsh-bw-qo-list">
           {rows.map((row, index) => {
-            const up = evaluateMove(rows, index, 'up', { running, locked: busy })
-            const down = evaluateMove(rows, index, 'down', { running, locked: busy })
+            const verdict = evaluateToEnd(rows, index, { locked: busy })
+            const last = index === rows.length - 1
             return (
               <li key={row.id} className="dsh-bw-qo-row">
                 <span className="dsh-bw-qo-index" aria-hidden>{index + 1}</span>
@@ -121,25 +114,14 @@ export function QueueOrderPanel({ t, readRows, isRunning, remove, enqueue, notif
                   <button
                     type="button"
                     className="dsh-bw-qo-btn"
-                    aria-label={t('queueOrder.up')}
-                    title={up.movable ? t('queueOrder.up') : reasonText((up as { reason: MoveBlockReason }).reason)}
-                    disabled={disabled || !up.movable}
-                    onClick={() => { move(index, 'up') }}
+                    aria-label={t('queueOrder.toEnd')}
+                    title={verdict.movable ? t('queueOrder.toEnd') : reasonText((verdict as { reason: MoveBlockReason }).reason)}
+                    disabled={busy || !verdict.movable}
+                    hidden={last}
+                    onClick={() => { move(index) }}
                   >
                     <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden>
-                      <path d="M8 12.5V3.8M4.2 7.6 8 3.8l3.8 3.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="dsh-bw-qo-btn"
-                    aria-label={t('queueOrder.down')}
-                    title={down.movable ? t('queueOrder.down') : reasonText((down as { reason: MoveBlockReason }).reason)}
-                    disabled={disabled || !down.movable}
-                    onClick={() => { move(index, 'down') }}
-                  >
-                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden>
-                      <path d="M8 3.5v8.7M4.2 8.4 8 12.2l3.8-3.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M8 3v8.2M4.6 8.2 8 11.6l3.4-3.4M3.2 13.4h9.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </button>
                 </span>
@@ -152,7 +134,7 @@ export function QueueOrderPanel({ t, readRows, isRunning, remove, enqueue, notif
   )
 }
 
-/** 比较两批队列行是否等价（id 与顺序一致即视为没变，避免无谓重渲染）。 */
+/** 比较两批队列行是否等价（id 与顺序一致即视为没变）。 */
 function sameRows(a: readonly QueuedRowLike[], b: readonly QueuedRowLike[]): boolean {
   if (a.length !== b.length) return false
   for (let index = 0; index < a.length; index += 1) {
@@ -161,9 +143,15 @@ function sameRows(a: readonly QueuedRowLike[], b: readonly QueuedRowLike[]): boo
   return true
 }
 
-/** 把宿主 ctx 收敛成面板需要的业务面。 */
+/**
+ * 把宿主 ctx 收敛成面板需要的业务面。
+ *
+ * `conversation.updateQueue` 是**会话作用域**的方法（内部用 `scopedSession()` 找当前会话），
+ * 必须从 `sessions.scope(sessionId)` 拿到的 actx 上取，根 ctx 上调用会抛「no scope」。
+ */
 export function createQueueOrderInjected(ctx: ClientContext, sessionId: string): QueueOrderInjected {
   const binding = (ctx as any).sessions?.binding?.(sessionId)
+  const scope = (ctx as any).sessions?.scope?.(sessionId)
   const readRows = (): readonly QueuedRowLike[] => {
     try {
       const inbox = binding?.session?.projections?.faceOf?.('inbox')?.getSnapshot?.() as
@@ -173,18 +161,11 @@ export function createQueueOrderInjected(ctx: ClientContext, sessionId: string):
       return []
     }
   }
-  const isRunning = (): boolean => {
-    try {
-      return binding?.session?.getSnapshot?.()?.running === true
-    } catch {
-      return false
-    }
-  }
-  const updateQueue = (itemId: string, action: unknown): Promise<unknown> =>
-    Promise.resolve((ctx as any).conversation.updateQueue(itemId, action))
   const remove = async (itemId: string): Promise<boolean> => {
     try {
-      await updateQueue(itemId, { kind: 'remove' })
+      const conversation = scope?.get?.('conversation') ?? (ctx as any).conversation
+      if (typeof conversation?.updateQueue !== 'function') return false
+      await conversation.updateQueue(itemId, { kind: 'remove' })
       return true
     } catch {
       return false
@@ -192,6 +173,7 @@ export function createQueueOrderInjected(ctx: ClientContext, sessionId: string):
   }
   const enqueue = async (text: string): Promise<boolean> => {
     try {
+      if (typeof binding?.session?.prompt !== 'function') return false
       const result = await binding.session.prompt([{ type: 'text', text }], 'queue')
       return result?.ok !== false
     } catch {
@@ -200,12 +182,12 @@ export function createQueueOrderInjected(ctx: ClientContext, sessionId: string):
   }
   return {
     readRows,
-    isRunning,
     remove,
     enqueue,
     notify: (level, text) => {
       try {
-        (ctx as any).conversation.input.for(binding.ctx).notify(level, text)
+        const input = (scope?.get?.('conversation') ?? (ctx as any).conversation)?.input.for(binding.ctx)
+        input.notify(level, text)
       } catch {}
     },
   }

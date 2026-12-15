@@ -10,6 +10,11 @@ export const ENHANCE_PATH = '/api/dsh-best-workspace/prompt-enhance'
 /** 宿主端点：保存 / 读取用户的增强偏好（模型路由、上下文开关）。 */
 export const SETTINGS_PATH = '/api/dsh-best-workspace/prompt-enhance/settings'
 
+/** 心法档位 id：'auto' 由宿主判定，其余来自 shared/heart-methods.ts 的稳定 id。 */
+export type HeartMethodId = string
+/** 'auto' = 每次按草稿判定；其它值 = 固定套用某个场景。 */
+export const HEART_METHOD_AUTO = 'auto'
+
 /** 请求体：浏览器半提交的一条增强请求。 */
 export interface EnhanceRequest {
   /** 输入框中除内联引用芯片之外的纯文本草稿。 */
@@ -36,6 +41,13 @@ export interface EnhanceRequest {
   readonly history?: string
   /** 浏览器侧的请求 id，用于宿主日志与取消对齐。 */
   readonly requestId?: string
+  /**
+   * 本次要套用的心法档位。
+   *
+   * 'auto' 表示由宿主按草稿关键词判定场景；缺省时跟随偏好里的 heartMethod；
+   * 其它值必须是 shared/heart-methods.ts 里的稳定 id。
+   */
+  readonly heartMethod?: HeartMethodId
 }
 
 /** 成功应答：改写后的整段提示词。 */
@@ -50,6 +62,10 @@ export interface EnhanceSuccess {
   readonly model: string
   /** 是否真的带上了会话历史。 */
   readonly usedContext: boolean
+  /** 本次实际套用的心法 id（自动判定时是判定结果，不是 'auto'）。 */
+  readonly heartMethod: string
+  /** 心法的来源：本次请求显式指定、跟随偏好、还是自动判定。 */
+  readonly heartMethodSource: 'explicit' | 'preference' | 'auto'
 }
 
 /** 失败应答：带稳定的错误码与可直接展示给用户的中文说明。 */
@@ -72,6 +88,11 @@ export interface EnhancePreferences {
   readonly model: string
   /** 改写时是否参考会话历史（用户已经说过的目标与约束）。 */
   readonly useContext: boolean
+  /**
+   * 默认心法档位：'auto' 表示每次按草稿自动判定，其它值固定套用某个场景。
+   * 旧偏好文件缺这一项时按 'auto' 处理，不能让升级后改写突然失去心法。
+   */
+  readonly heartMethod: string
   /** 偏好文件是否存在（首次运行时为 false）。 */
   readonly exists: boolean
 }
@@ -86,5 +107,6 @@ export const DEFAULT_PREFERENCES: EnhancePreferences = Object.freeze({
   provider: '',
   model: '',
   useContext: true,
+  heartMethod: 'auto',
   exists: false,
 })
