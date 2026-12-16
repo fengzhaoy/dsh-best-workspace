@@ -286,7 +286,8 @@ export function DirectoryBrowser({ open, busy, directory, create, labels, onOpen
     })
   }, [launchListing, continueScan])
 
-  const navigate = useCallback((path: string) => { land(path, { closeEditor: true, announce: true }) }, [land])
+  // 省略 path == 列宿主主目录；绝不传 ''，那不是合法路径（见 index.tsx 的 blankPath）。
+  const navigate = useCallback((path?: string) => { land(path, { closeEditor: true, announce: true }) }, [land])
   const previewDraftLevel = useCallback((dir: string) => { land(dir, { closeEditor: false, announce: false }) }, [land])
 
   /** 选中父列中的一项，并把它的子级加载到右列。 */
@@ -317,7 +318,8 @@ export function DirectoryBrowser({ open, busy, directory, create, labels, onOpen
     setPathDraft(null)
     setError(null)
     if (child === null) setSelected(null)
-    if (parent === null) navigate('')
+    // 从没加载过才重来一次；已经有一个级别时就留在原地，别拿空路径去打宿主。
+    if (parent === null) navigate(undefined)
   }, [supersede, child, parent, navigate])
 
   /** 点子级某一项：当前子级升为父级，选中项成为它自己的子级列表。 */
@@ -336,7 +338,9 @@ export function DirectoryBrowser({ open, busy, directory, create, labels, onOpen
       setChild(null)
       setCreatingFolder(false)
       setShowHidden(false)
-      navigate('')
+      // 省略参数才是「列主目录」：显式传 '' 会被宿主当成相对路径，回
+      // cannot list "": not a fully qualified path。
+      navigate(undefined)
       return
     }
     supersede()

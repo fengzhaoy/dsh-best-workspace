@@ -107,6 +107,16 @@ function readService(ctx: ClientContext, name: string): any {
   }
 }
 
+/**
+ * 空白路径等同于「没有给路径」。
+ *
+ * 宿主的 browse 后端把缺省参数解释成主目录，但显式传 '' 走的是另一条分支：
+ * 它只接受绝对路径，于是回 cannot list "": not a fully qualified path。
+ */
+function blankPath(path: unknown): boolean {
+  return typeof path !== 'string' || path.trim() === ''
+}
+
 /** 三处空洞共用的出口组件：只把 owner props 与宿主服务转交给对话框。 */
 export function createDirectoryFlowOutlet(ctx: ClientContext) {
   const directory: PickerDirectory = {
@@ -116,7 +126,9 @@ export function createDirectoryFlowOutlet(ctx: ClientContext) {
       if (typeof uiWorkspace?.listDirectory !== 'function') {
         return Promise.reject(new Error('目录浏览服务尚未就绪。'))
       }
-      return uiWorkspace.listDirectory(path, signal)
+      // 空串不是合法路径：宿主的 browse 后端只认绝对路径（缺省 = 主目录），
+      // 传 '' 会直接回 cannot list "": not a fully qualified path。
+      return uiWorkspace.listDirectory(blankPath(path) ? undefined : path, signal)
     },
   }
   const createDirectory = (path: string, name: string): Promise<string> => {
@@ -124,6 +136,7 @@ export function createDirectoryFlowOutlet(ctx: ClientContext) {
     if (typeof uiWorkspace?.createDirectory !== 'function') {
       return Promise.reject(new Error('目录创建服务尚未就绪。'))
     }
+    if (blankPath(path)) return Promise.reject(new Error('没有选中的目录。'))
     return uiWorkspace.createDirectory(path, name)
   }
 
